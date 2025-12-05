@@ -59,7 +59,7 @@ class GroceryItem {
       'id': id,
       'name': name,
       'quantity': quantity,
-      'categoryIndex': category.index, // Зберігаємо індекс enum
+      'categoryIndex': category.index,
       'isBought': isBought,
       'createdAt': createdAt.toIso8601String(),
       'imagePath': imagePath,

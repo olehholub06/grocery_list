@@ -3,8 +3,9 @@ import '../models/grocery_item.dart';
 import '../widgets/grocery_list_title.dart';
 import '../widgets/add_item_dialog.dart';
 import '../widgets/category_menu.dart';
-import '../services/storage_service.dart'; 
-import '../data/data.dart'; 
+import '../services/storage_service.dart';
+import '../data/data.dart';
+import '../services/notification_service.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -13,30 +14,53 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<GroceryItem> _items = [];
-  final StorageService _storageService = StorageService(); // Екземпляр сервісу
+  final StorageService _storageService = StorageService();
   
   GroceryCategory _selectedCategoryFilter = GroceryCategory.all;
   String _sortCriteria = 'date';
-  bool _isLoading = true; // Індикатор завантаження
+  bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _initNotifications();
     _loadData();
   }
 
-  // Завантаження даних
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> _initNotifications() async {
+    await NotificationService.init();
+    await NotificationService.showNotification(
+      title: 'Вітаємо!', 
+      body: 'Ваш список покупок готовий до роботи 🛒'
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.paused) {
+      NotificationService.showNotification(
+        title: 'Не забудьте купити!', 
+        body: 'Повертайтеся до списку, коли будете в магазині.'
+      );
+    }
+  }
+
   Future<void> _loadData() async {
     try {
       final loadedItems = await _storageService.loadItems();
-      
       setState(() {
         if (loadedItems.isEmpty) {
-          // Якщо пам'ять пуста, завантажуємо тестові приклади
           _items = getExampleItems();
-          // І одразу зберігаємо їх, щоб наступного разу вони вже були в пам'яті
           _storageService.saveItems(_items);
         } else {
           _items = loadedItems;
@@ -44,13 +68,11 @@ class _HomeScreenState extends State<HomeScreen> {
         _isLoading = false;
       });
     } catch (e) {
-      // Обробка помилок (наприклад, якщо формат JSON змінився)
       setState(() => _isLoading = false);
       print("Error loading data: $e");
     }
   }
 
-  // Метод для збереження (викликаємо його після будь-якої зміни списку)
   void _saveData() {
     _storageService.saveItems(_items);
   }
@@ -64,14 +86,14 @@ class _HomeScreenState extends State<HomeScreen> {
         category: category,
         createdAt: DateTime.now(),
       ));
-      _saveData(); // <--- Зберігаємо
+      _saveData();
     });
   }
 
   void _deleteItem(String id) {
     setState(() {
       _items.removeWhere((item) => item.id == id);
-      _saveData(); // <--- Зберігаємо
+      _saveData();
     });
   }
 
@@ -80,32 +102,69 @@ class _HomeScreenState extends State<HomeScreen> {
       final index = _items.indexWhere((item) => item.id == id);
       if (index != -1) {
         _items[index].isBought = !_items[index].isBought;
-        _saveData(); // <--- Зберігаємо
+        _saveData();
       }
     });
   }
 
-  // ... (Решта коду get _filteredAndSortedItems та build залишається майже без змін)
+  void _showAddDialog() {
+    showDialog(
+      context: context,
+      builder: (context) => AddItemDialog(onAdd: _addItem),
+    );
+  }
+
+  List<GroceryItem> get _filteredAndSortedItems {
+    List<GroceryItem> list;
+    if (_selectedCategoryFilter == GroceryCategory.all) {
+      list = List.from(_items);
+    } else {
+      list = _items.where((item) => item.category == _selectedCategoryFilter).toList();
+    }
+
+    if (_sortCriteria == 'alpha') {
+      list.sort((a, b) => a.name.compareTo(b.name));
+    } else if (_sortCriteria == 'active') {
+      list = list.where((item) => !item.isBought).toList();
+    } else {
+      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    }
+    
+    list.sort((a, b) {
+      if (a.isBought && !b.isBought) return 1;
+      if (!a.isBought && b.isBought) return -1;
+      return 0;
+    });
+
+    return list;
+  }
 
   @override
   Widget build(BuildContext context) {
-    // Якщо дані ще вантажаться, показуємо спіннер
     if (_isLoading) {
       return const Scaffold(
         body: Center(child: CircularProgressIndicator()),
       );
     }
     
-    // ... Ваш попередній код build
-    // (Не забудьте додати import '../widgets/category_menu.dart';)
     final displayList = _filteredAndSortedItems;
     
     return Scaffold(
       appBar: AppBar(
         title: const Text('Мій Кошик'),
         actions: [
-            // Ваше меню сортування
-             PopupMenuButton<String>(
+          // --- НОВА КНОПКА СПОВІЩЕНЬ ---
+          IconButton(
+            icon: const Icon(Icons.notifications_active),
+            tooltip: 'Надіслати тест',
+            onPressed: () async {
+              await NotificationService.showNotification(
+                title: 'Перевірка зв\'язку 🔔', 
+                body: 'Це ручне сповіщення, викликане кнопкою.'
+              );
+            },
+          ),
+          PopupMenuButton<String>(
             onSelected: (value) => setState(() => _sortCriteria = value),
             itemBuilder: (context) => [
               const PopupMenuItem(value: 'date', child: Text('Сортувати: Спочатку нові')),
@@ -150,38 +209,6 @@ class _HomeScreenState extends State<HomeScreen> {
         label: const Text('Товар'),
         icon: const Icon(Icons.add),
       ),
-    );
-  }
-
-   List<GroceryItem> get _filteredAndSortedItems {
-    List<GroceryItem> list;
-    if (_selectedCategoryFilter == GroceryCategory.all) {
-      list = List.from(_items);
-    } else {
-      list = _items.where((item) => item.category == _selectedCategoryFilter).toList();
-    }
-
-    if (_sortCriteria == 'alpha') {
-      list.sort((a, b) => a.name.compareTo(b.name));
-    } else if (_sortCriteria == 'active') {
-      list = list.where((item) => !item.isBought).toList();
-    } else {
-      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    }
-    
-    list.sort((a, b) {
-      if (a.isBought && !b.isBought) return 1;
-      if (!a.isBought && b.isBought) return -1;
-      return 0;
-    });
-
-    return list;
-  }
-
-  void _showAddDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AddItemDialog(onAdd: _addItem),
     );
   }
 }
